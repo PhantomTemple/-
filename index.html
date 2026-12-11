@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>分寸大师</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui, sans-serif;}
+body{background:#f5f3ef;color:#333;overflow:hidden;touch-action:none;}
+#app{width:100vw;height:100vh;position:relative;}
+/* 启动页 */
+.start-page,.over-page,.result-page{
+  position:absolute;inset:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  background:#f5f3ef;z-index:10;
+  padding:24px;
+}
+.hidden{display:none;}
+.game-title{font-size:32px;font-weight:500;margin-bottom:12px;}
+.tip-text{color:#666;text-align:center;margin-bottom:24px;line-height:1.6;}
+.btn{
+  padding:12px 32px;border:none;border-radius:999px;
+  background:#86a883;color:white;font-size:16px;
+}
+/* 游戏画布区域 */
+#game-area{
+  width:100%;height:100%;position:relative;
+}
+/* 主角：大头搞笑小人 */
+.player{
+  width:44px;height:56px;position:absolute;transition:0.08s linear;
+}
+.player-head{
+  width:44px;height:44px;border-radius:50%;background:#ffdd99;
+  position:relative;
+}
+.player-face{
+  position:absolute;top:14px;width:100%;text-align:center;font-size:14px;
+}
+.player-body{
+  width:28px;height:16px;background:#7799cc;margin:0 auto;border-radius:6px;
+}
+/* 缓冲垫（可拖拽） */
+.pad{
+  width:72px;height:20px;background:#b8ddb5;border-radius:10px;
+  position:absolute;touch-action:none;
+}
+/* 危险区域 */
+.danger{
+  position:absolute;background:rgba(220,100,100,0.25);border:1px dashed #dd7777;
+}
+.small-hazard{
+  background:rgba(230,180,80,0.25);border:1px dashed #e6b450;
+}
+/* 自信条 */
+.conf-bar-wrap{
+  position:absolute;top:16px;left:16px;right:16px;height:14px;background:#ddd;border-radius:999px;overflow:hidden;
+}
+.conf-bar{height:100%;width:0%;background:#72b970;transition:0.2s;}
+.conf-text{position:absolute;top:36px;left:16px;font-size:13px;color:#555;}
+/* 结算文案 */
+.result-sentence{font-size:18px;color:#555;margin:20px 0;text-align:center;}
+.stat-info{color:#777;font-size:14px;line-height:1.8;}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- 启动页 -->
+  <div class="start-page">
+    <div class="game-title">分寸大师</div>
+    <div class="tip-text">
+      拖动绿色软垫，接住危险<br>
+      小磕碰可以不用管<br>
+      救太完美，他会飘起来搞离谱作死
+    </div>
+    <button class="btn" id="startBtn">开始游戏</button>
+  </div>
+
+  <!-- 游戏画面 -->
+  <div id="game-area" class="hidden">
+    <div class="conf-bar-wrap"><div class="conf-bar" id="confBar"></div></div>
+    <div class="conf-text">自信值</div>
+    <div id="player" class="player">
+      <div class="player-head"><div class="player-face">😏</div></div>
+      <div class="player-body"></div>
+    </div>
+  </div>
+
+  <!-- 翻车结束页 -->
+  <div class="over-page hidden">
+    <div class="game-title">翻车啦</div>
+    <div class="tip-text" id="overMsg"></div>
+    <button class="btn" id="restartBtn1">再来一局</button>
+  </div>
+
+  <!-- 通关结算页 -->
+  <div class="result-page hidden">
+    <div class="game-title">本局结束</div>
+    <div class="result-sentence" id="resultSentence"></div>
+    <div class="stat-info" id="statText"></div>
+    <button class="btn" id="restartBtn2">再来一局</button>
+  </div>
+</div>
+
+<script>
+// 全局变量
+const state = {
+  playing:false,
+  playerX:20,
+  playerY:320,
+  speed:0.65,
+  confidence:0,
+  catchCount:0,
+  bumpCount:0,
+  pads:[],
+  hazards:[],
+  smallHazards:[],
+  dragPad:null,
+  dragOffsetX:0,
+  dragOffsetY:0
+};
+const gameArea = document.getElementById("game-area");
+const playerEl = document.getElementById("player");
+const confBar = document.getElementById("confBar");
+const startPage = document.querySelector(".start-page");
+const overPage = document.querySelector(".over-page");
+const resultPage = document.querySelector(".result-page");
+const overMsg = document.getElementById("overMsg");
+const resultSentence = document.getElementById("resultSentence");
+const statText = document.getElementById("statText");
+
+// 离谱作死文案库
+const crazyDeathList = [
+  "他看见胶带，以为是安全扶手，直接粘住倒挂",
+  "踩上空快递盒，盒子翻了，人掉进去了",
+  "觉得自己很厉害，主动冲向滑梯飞出去",
+  "看见香蕉皮觉得很酷，上去踩了一脚",
+  "自信爆棚，觉得不需要缓冲，硬跳大坑"
+];
+const wisdomList = [
+  "一直兜底，人就失去对风险的感知",
+  "有些小磕碰，是便宜的教训",
+  "适度保护，才是长久的稳妥",
+  "一帆风顺，容易催生盲目自信"
+];
+
+// 初始化一局
+function initGame(){
+  state.playing = true;
+  state.playerX = 20;
+  state.playerY = 320;
+  state.confidence = 0;
+  state.catchCount = 0;
+  state.bumpCount = 0;
+  state.pads = [];
+  state.hazards = [];
+  state.smallHazards = [];
+  // 清空旧垫子、危险
+  gameArea.querySelectorAll(".pad,.danger,.small-hazard").forEach(el=>el.remove());
+
+  // 2块可拖拽软垫
+  createPad(120, 420);
+  createPad(260, 400);
+  // 致命大坑
+  createHazard(340, 370, 90, 80);
+  // 小坎（可以摔）
+  createSmallHazard(180, 390, 50, 40);
+  // 终点
+  state.endX = 520;
+  updatePlayerUI();
+  updateConfBar();
+}
+
+function createPad(x,y){
+  const el = document.createElement("div");
+  el.className = "pad";
+  el.style.left = x+"px";
+  el.style.top = y+"px";
+  gameArea.appendChild(el);
+  state.pads.push(el);
+  // 拖拽监听
+  el.addEventListener("touchstart", onPadTouchStart);
+  el.addEventListener("touchmove", onPadTouchMove);
+  el.addEventListener("touchend", onPadTouchEnd);
+}
+function createHazard(x,y,w,h){
+  const el = document.createElement("div");
+  el.className = "danger";
+  el.style.left = x+"px";
+  el.style.top = y+"px";
+  el.style.width = w+"px";
+  el.style.height = h+"px";
+  gameArea.appendChild(el);
+  state.hazards.push({x,y,w,h});
+}
+function createSmallHazard(x,y,w,h){
+  const el = document.createElement("div");
+  el.className = "small-hazard";
+  el.style.left = x+"px";
+  el.style.top = y+"px";
+  el.style.width = w+"px";
+  el.style.height = h+"px";
+  gameArea.appendChild(el);
+  state.smallHazards.push({x,y,w,h});
+}
+
+// 拖拽
+function onPadTouchStart(e){
+  e.preventDefault();
+  const touch = e.touches[0];
+  state.dragPad = e.target;
+  const rect = state.dragPad.getBoundingClientRect();
+  state.dragOffsetX = touch.clientX - rect.left;
+  state.dragOffsetY = touch.clientY - rect.top;
+}
+function onPadTouchMove(e){
+  if(!state.dragPad) return;
+  e.preventDefault();
+  const touch = e.touches[0];
+  const gRect = gameArea.getBoundingClientRect();
+  let nx = touch.clientX - gRect.left - state.dragOffsetX;
+  let ny = touch.clientY - gRect.top - state.dragOffsetY;
+  state.dragPad.style.left = nx + "px";
+  state.dragPad.style.top = ny + "px";
+}
+function onPadTouchEnd(){
+  state.dragPad = null;
+}
+
+function updatePlayerUI(){
+  playerEl.style.left = state.playerX + "px";
+  playerEl.style.top = state.playerY + "px";
+}
+function updateConfBar(){
+  const pct = Math.min(state.confidence,100);
+  confBar.style.width = pct + "%";
+  if(pct > 75) confBar.style.background="#dd6666";
+  else confBar.style.background="#72b970";
+}
+
+// 碰撞检测
+function rectOverlap(a,b){
+  return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+}
+function getPadRect(padEl){
+  return {
+    x: parseFloat(padEl.style.left),
+    y: parseFloat(padEl.style.top),
+    w:72, h:20
+  };
+}
+function getPlayerRect(){
+  return {x:state.playerX,y:state.playerY,w:44,h:56};
+}
+
+// 游戏主循环
+function gameLoop(){
+  if(!state.playing) return;
+  state.playerX += state.speed;
+  const playerR = getPlayerRect();
+  let onSafePad = false;
+
+  // 检测是否被软垫接住
+  for(const pad of state.pads){
+    const padR = getPadRect(pad);
+    if(rectOverlap(playerR, padR)){
+      onSafePad = true;
+      state.confidence += 1.2;
+      state.catchCount += 1;
+      break;
+    }
+  }
+
+  // 致命危险
+  for(const haz of state.hazards){
+    if(rectOverlap(playerR, haz) && !onSafePad){
+      gameOver(crazyDeathList[Math.floor(Math.random()*crazyDeathList.length)]);
+      return;
+    }
+  }
+  // 小磕碰
+  for(const small of state.smallHazards){
+    if(rectOverlap(playerR, small) && !onSafePad){
+      state.confidence -= 4;
+      state.bumpCount +=1;
+    }
+  }
+
+  // 自信过高触发离谱翻车
+  if(state.confidence >= 100){
+    gameOver("自信直接拉满：" + crazyDeathList[Math.floor(Math.random()*crazyDeathList.length)]);
+    return;
+  }
+  // 到达终点 → 结算
+  if(state.playerX > state.endX){
+    winResult();
+    return;
+  }
+
+  updatePlayerUI();
+  updateConfBar();
+  requestAnimationFrame(gameLoop);
+}
+
+function gameOver(msg){
+  state.playing = false;
+  gameArea.classList.add("hidden");
+  overPage.classList.remove("hidden");
+  overMsg.innerText = msg;
+}
+function winResult(){
+  state.playing = false;
+  gameArea.classList.add("hidden");
+  resultPage.classList.remove("hidden");
+  const line = wisdomList[Math.floor(Math.random()*wisdomList.length)];
+  resultSentence.innerText = line;
+  statText.innerText = `接住次数：${state.catchCount}\n磕碰次数：${state.bumpCount}\n最终自信值：${Math.round(state.confidence)}`;
+}
+
+// 按钮绑定
+document.getElementById("startBtn").onclick = ()=>{
+  startPage.classList.add("hidden");
+  gameArea.classList.remove("hidden");
+  initGame();
+  gameLoop();
+};
+document.getElementById("restartBtn1").onclick = ()=>{
+  overPage.classList.add("hidden");
+  gameArea.classList.remove("hidden");
+  initGame();
+  gameLoop();
+};
+document.getElementById("restartBtn2").onclick = ()=>{
+  resultPage.classList.add("hidden");
+  gameArea.classList.remove("hidden");
+  initGame();
+  gameLoop();
+};
+</script>
+</body>
+</html>
